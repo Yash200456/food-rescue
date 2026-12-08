@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import DateTime, Integer, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -26,9 +26,16 @@ class FoodPost(Base):
     location: Mapped[str] = mapped_column(String(200))
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     status: Mapped[str] = mapped_column(String(20), default="available")
+    receiver_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    receiver_contact: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
 
 Base.metadata.create_all(engine)
+
+
+class ClaimIn(BaseModel):
+    receiver_name: str = Field(min_length=1, max_length=100)
+    receiver_contact: str = Field(min_length=5, max_length=100)
 
 
 class FoodPostIn(BaseModel):
@@ -49,6 +56,8 @@ class FoodPostOut(BaseModel):
     location: str
     expires_at: datetime
     status: str
+    receiver_name: str | None = None
+    receiver_contact: str | None = None
 
 
 def get_db():
@@ -79,3 +88,19 @@ def create_food_post(payload: FoodPostIn, db: Session = Depends(get_db)):
 @app.get("/food-posts", response_model=list[FoodPostOut])
 def list_available_food_posts(db: Session = Depends(get_db)):
     return db.scalars(select(FoodPost).where(FoodPost.status == "available")).all()
+
+
+@app.post("/food-posts/{post_id}/claim", response_model=FoodPostOut)
+def claim_food_post(post_id: int, payload: ClaimIn, db: Session = Depends(get_db)):
+    post = db.get(FoodPost, post_id)
+    if post is None:
+        raise HTTPException(status_code=404, detail="Food post not found")
+    if post.status != "available":
+        raise HTTPException(status_code=409, detail="This food post is already claimed")
+
+    post.status = "claimed"
+    post.receiver_name = payload.receiver_name
+    post.receiver_contact = payload.receiver_contact
+    db.commit()
+    db.refresh(post)
+    return post
